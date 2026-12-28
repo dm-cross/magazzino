@@ -1,8 +1,121 @@
 <!doctype html>
-<html lang="it"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Magazzino</title></head>
-<body style="font-family:system-ui,sans-serif;text-align:center;padding:3rem 1rem">
-<h1>Magazzino</h1><p>Pagina di prova: l’indirizzo funziona.</p>
-</body></html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Magazzino</title>
+<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:auto;padding:1rem}label{display:block;margin:.6rem 0 0}input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem}button{margin-top:.7rem}#msg{position:sticky;top:0;padding:.7rem;font-weight:700;color:#fff}</style>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script></head><body>
+<h1>Magazzino</h1><div id="msg" hidden></div>
+<button id="login">Accedi con Microsoft</button>
+<main id="app" hidden><button id="scan">Scansiona</button><div id="r"></div><form id="f"></form><button id="out">Esci</button></main>
+<script>
+const $=i=>document.getElementById(i);
+const say=(t,ok)=>{const m=$('msg');m.hidden=false;m.textContent=t;m.style.background=ok?'#176b35':'#a51d1d'};
+const H=['Data movimentazione','Codice prodotto','Descrizione prodotto','Nome prodotto','Ditta','Fornitore','REF','Lotto','Scadenza','Movimento (Entrata/Uscita)','Quantità movimentata','Giacenza','Prezzo di acquisto','IVA','Prezzo di acquisto unitario'];
+const F=[['data','Data movimento','date'],['cod','Codice prodotto'],['des','Descrizione prodotto'],['nome','Nome prodotto'],['ditta','Ditta'],['forn','Fornitore'],['ref','REF'],['lotto','Lotto (- se non esiste)'],['scad','Scadenza (vuota se non esiste)','date'],['mov','Movimento'],['q','Quantità (pezzi)','number'],['prezzo','Prezzo di acquisto TOTALE senza IVA (€)','number'],['iva','IVA (%)','number'],['min','Giacenza minima','number']];
+$('f').innerHTML=F.map(([k,l,t])=>`<label>${l}${k=='mov'?'<select id="mov"><option>Entrata</option><option>Uscita</option></select>':`<input id="${k}" type="${t||'text'}" ${t=='number'?'min="0" step="any" inputmode="decimal"':''} ${['data','cod','des','lotto','q'].includes(k)?'required':''}>`}</label>`).join('')+'<datalist id="lotti"></datalist><p id="info"></p><button id="save">Registra movimento</button>';
+$('lotto').setAttribute('list','lotti');
+const oggi=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const iso=v=>{if(typeof v=='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const m=String(v||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:''};
+const date=s=>s?new Date(s+'T00:00:00Z'):null;
+const norm=c=>/^\d{12,14}$/.test(c)?c.replace(/^0+/,'').padStart(13,'0'):c.trim();
+let data={rows:[],min:{}};
+
+const auth=new msal.PublicClientApplication({auth:{clientId:'63cbc4cd-65b8-4854-a9a4-dd7482dcf42b',authority:'https://login.microsoftonline.com/consumers',redirectUri:location.origin+location.pathname},cache:{cacheLocation:'localStorage'}});
+const req={scopes:['Files.ReadWrite']};
+async function graph(path,opt={}){
+ let t;try{t=await auth.acquireTokenSilent({...req,account:auth.getAllAccounts()[0]})}catch(e){if(e instanceof msal.InteractionRequiredAuthError)await auth.acquireTokenRedirect(req);throw e}
+ return fetch('https://graph.microsoft.com/v1.0/me/drive/'+path,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+t.accessToken,...opt.headers}})}
+
+async function read(){
+ const r=await graph('root:/Magazzino/Magazzino.xlsx');if(!r.ok)throw Error('File Magazzino/Magazzino.xlsx non trovato ('+r.status+')');
+ const item=await r.json(),file=await fetch(item['@microsoft.graph.downloadUrl']);if(!file.ok)throw Error('Download non riuscito');
+ const wb=XLSX.read(await file.arrayBuffer()),get=n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:''});
+ if(wb.SheetNames.join()!='Movimenti,Riepilogo,Scadenze'||H.some((h,i)=>get('Movimenti')[0][i]!=h))throw Error('Fogli o colonne del file modificati: non scrivo nulla.');
+ const rows=get('Movimenti').slice(1).filter(x=>x[1]!=='').map(x=>({data:iso(x[0]),cod:norm(String(x[1])),des:x[2],nome:x[3],ditta:x[4],forn:x[5],ref:x[6],lotto:String(x[7]),scad:iso(x[8]),mov:x[9],q:+x[10],giac:x[11],prezzo:x[12],iva:x[13]}));
+ const min={};get('Riepilogo').slice(1).forEach(x=>{if(x[2]!=='')min[norm(String(x[0]))]=x[2]});
+ return{rows,min,item}}
+
+const sign=x=>x.mov=='Uscita'?-x.q:x.q;
+const stock=(rows,cod,lotto,scad)=>Math.round(rows.filter(x=>x.cod==cod&&(lotto===undefined||x.lotto==lotto&&x.scad==scad)).reduce((s,x)=>s+sign(x),0)*1000)/1000;
+
+async function build({rows,min}){
+ const wb=new ExcelJS.Workbook();
+ const sheet=(name,head,fmt,vals)=>{const s=wb.addWorksheet(name,{views:[{state:'frozen',ySplit:1}]});s.addRow(head).font={bold:true};head.forEach((h,i)=>{const c=s.getColumn(i+1);c.width=Math.max(18,h.length+4);if(fmt[i])c.numFmt=fmt[i]});vals.forEach(v=>s.addRow(v));s.autoFilter={from:{row:1,column:1},to:{row:1,column:head.length}};return s};
+ const paint=(s,ref,f,argb)=>s.addConditionalFormatting({ref,rules:[{type:'expression',formulae:[f],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb}}}}]});
+ const D='dd/mm/yyyy',E='#,##0.00 "€"';
+ sheet('Movimenti',H,[D,'@',,,,,'@','@',D,,,,E,'0%',E],rows.map((x,i)=>{const n=i+2,u=x.q&&x.prezzo!==''?x.prezzo*(1+(+x.iva||0))/x.q:'';return[date(x.data),x.cod,x.des,x.nome,x.ditta,x.forn,x.ref,x.lotto,date(x.scad),x.mov,x.q,x.giac,x.prezzo,x.iva,{formula:`IF(OR(K${n}="",K${n}=0,M${n}=""),"",M${n}*(1+N${n})/K${n})`,result:u}]}));
+ const codes=[...new Set(rows.map(x=>x.cod))];
+ const r=sheet('Riepilogo',['Codice prodotto','Descrizione prodotto','Giacenza minima','Giacenza','Ultima movimentazione'],['@',,,,D],codes.map(c=>{const own=rows.filter(x=>x.cod==c);return[c,own.at(-1).des,min[c]??'',stock(rows,c),date(own.map(x=>x.data).sort().at(-1))]}));
+ paint(r,'A2:E5000','AND($A2<>"",$C2<>"",$D2<$C2)','FFF4B6B6');
+ const lim=new Date();lim.setMonth(lim.getMonth()+6);const L=lim.toISOString().slice(0,10);
+ const lots=[...new Map(rows.map(x=>[[x.cod,x.lotto,x.scad].join('|'),x])).values()].filter(x=>x.scad&&x.scad<=L&&stock(rows,x.cod,x.lotto,x.scad)>0).sort((a,b)=>a.scad.localeCompare(b.scad)||String(a.des).localeCompare(String(b.des),'it'));
+ const s=sheet('Scadenze',['Scadenza','Descrizione prodotto','Nome prodotto','Ditta','Fornitore','Numero articoli in scadenza','Codice prodotto','Lotto'],[D,,,,,,'@','@'],lots.map(x=>[date(x.scad),x.des,x.nome,x.ditta,x.forn,stock(rows,x.cod,x.lotto,x.scad),x.cod,x.lotto]));
+ paint(s,'A2:H5000','AND($A2<>"",$A2<TODAY())','FFF4B6B6');paint(s,'A2:H5000','AND($A2<>"",$A2>=TODAY())','FFFFE699');
+ return wb.xlsx.writeBuffer()}
+
+// Scrive solo se nessun altro ha salvato nel frattempo (If-Match), altrimenti rilegge
+async function save(change){
+ for(let i=0;i<5;i++){
+  const d=await read();if(change)change(d);
+  const body=await build(d);let r;
+  try{r=await graph(`items/${d.item.id}/content`,{method:'PUT',headers:{'If-Match':d.item.eTag,'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},body})}
+  catch(e){throw Error('Esito INCERTO: connessione persa durante il salvataggio. Controlla il file prima di ripetere.')}
+  if(r.ok){data=d;return}
+  if(r.status==423||r.status==409)throw Error('NON salvato: il file è aperto o bloccato. Chiudilo e riprova.');
+  if(r.status!=412)throw Error('NON salvato: errore '+r.status)}
+ throw Error('NON salvato: troppi salvataggi contemporanei, riprova.')}
+
+function fill(){
+ const c=$('cod').value=norm($('cod').value),p=data.rows.filter(x=>x.cod==c).at(-1);
+ for(const k of['des','nome','ditta','forn','ref'])$(k).value=p?p[k]:'';
+ $('iva').value=p&&p.iva!==''?Math.round(p.iva*100):'';$('min').value=data.min[c]??'';
+ $('lotti').replaceChildren(...[...new Set(data.rows.filter(x=>x.cod==c&&stock(data.rows,c,x.lotto,x.scad)>0).map(x=>x.lotto))].map(v=>new Option(v,v)));
+ $('info').textContent=c?'Giacenza attuale: '+stock(data.rows,c):'';price()}
+function price(){const p=data.rows.filter(x=>x.cod==$('cod').value&&x.q&&x.prezzo!=='').at(-1);$('prezzo').value=p&&$('q').value?(p.prezzo/p.q*$('q').value).toFixed(2):''}
+$('cod').onchange=fill;$('q').oninput=price;
+$('lotto').onchange=()=>{const x=data.rows.filter(x=>x.cod==$('cod').value&&x.lotto==$('lotto').value).at(-1);if(x)$('scad').value=x.scad};
+
+function decode(t){
+ t=t.replace(/^\][A-Za-z]\d/,'').replace(/^\x1d/,'');const o={cod:t};
+ if(!/^01\d{14}/.test(t))return o;
+ o.cod=t.slice(2,16);let s=t.slice(16);
+ while(s){if(s[0]=='\x1d'){s=s.slice(1);continue}
+  const a=s.slice(0,2);
+  if(['11','13','15','17'].includes(a)){if(a=='17'){const y=2000+ +s.slice(2,4),m=+s.slice(4,6),g=+s.slice(6,8)||new Date(y,m,0).getDate();o.scad=`${y}-${String(m).padStart(2,'0')}-${String(g).padStart(2,'0')}`}s=s.slice(8);continue}
+  const n=s.startsWith('240')?3:2,end=s.indexOf('\x1d'),v=s.slice(n,end<0?s.length:end);
+  if(a=='10')o.lotto=v;if(n==3)o.ref=v;s=end<0?'':s.slice(end)}
+ return o}
+
+let cam;
+async function stop(){if(cam){const c=cam;cam=null;await c.stop();c.clear()}}
+$('scan').onclick=async()=>{
+ if(cam)return stop();
+ const T=Html5QrcodeSupportedFormats;
+ cam=new Html5Qrcode('r',{formatsToSupport:[T.DATA_MATRIX,T.EAN_13,T.EAN_8,T.UPC_A,T.UPC_E,T.CODE_128],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
+ try{await cam.start({facingMode:'environment'},{fps:10},async t=>{if(!cam)return;await stop();const o=decode(t);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';if(o.ref)$('ref').value=o.ref})}
+ catch(e){cam=null;say('Fotocamera non disponibile: inserisci il codice a mano.')}};
+
+$('f').onsubmit=async e=>{
+ e.preventDefault();if(!navigator.onLine)return say('SENZA CONNESSIONE: movimento NON salvato.');
+ const v=Object.fromEntries(F.map(([k])=>[k,$(k).value.trim()])),q=+v.q;v.cod=norm(v.cod);
+ if(!(q>0))return say('La quantità deve essere maggiore di zero.');
+ $('save').disabled=true;say('Salvataggio in corso, attendi…',true);
+ try{await save(d=>{
+   const prima=stock(d.rows,v.cod),lot=stock(d.rows,v.cod,v.lotto,v.scad);
+   if(v.mov=='Uscita'&&(q>lot||q>prima))throw Error(`NON salvato: per questo lotto e scadenza ci sono solo ${lot} pezzi.`);
+   d.rows.push({...v,q,prezzo:v.prezzo===''?'':+v.prezzo,iva:v.iva===''?'':v.iva/100,giac:prima+(v.mov=='Uscita'?-q:q)});
+   if(v.min!=='')d.min[v.cod]=+v.min});
+  const g=stock(data.rows,v.cod);$('f').reset();$('data').value=oggi();$('info').textContent='';say('Movimento SALVATO. Giacenza: '+g,true)}
+ catch(x){say(navigator.onLine?x.message:'SENZA CONNESSIONE: '+x.message)}
+ $('save').disabled=false};
+
+window.addEventListener('offline',()=>say('SENZA CONNESSIONE: non puoi salvare movimenti.'));
+$('login').onclick=()=>auth.loginRedirect(req);$('out').onclick=()=>auth.logoutRedirect();
+(async()=>{try{
+ await auth.handleRedirectPromise();if(!auth.getAllAccounts().length)return;
+ $('login').hidden=true;$('app').hidden=false;$('data').value=oggi();$('save').disabled=true;say('Lettura del file…',true);
+ data=await read();$('save').disabled=false;say('Pronto',true);
+ await save().catch(e=>say('Fogli non aggiornati. '+e.message));
+}catch(e){say(e.message)}})();
+</script></body></html>
