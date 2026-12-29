@@ -4,10 +4,10 @@
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script></head><body>
+<script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.0.5/dist/iife/ponyfill.js"></script></head><body>
 <h1>Magazzino</h1><div id="msg" hidden></div>
 <button id="login">Accedi con Microsoft</button>
-<main id="app" hidden><button id="scan">Scansiona</button><div id="r"></div><form id="f"></form><button id="out">Esci</button></main>
+<main id="app" hidden><button id="scan">Scansiona</button><video id="r" playsinline muted hidden style="width:100%"></video><form id="f"></form><button id="out">Esci</button></main>
 <script>
 const $=i=>document.getElementById(i);
 const say=(t,ok)=>{const m=$('msg');m.hidden=false;m.textContent=t;m.style.background=ok?'#176b35':'#a51d1d'};
@@ -88,13 +88,18 @@ function decode(t){
  return o}
 
 let cam;
-async function stop(){if(cam){const c=cam;cam=null;await c.stop();c.clear()}}
+function stop(){if(cam){cam.getTracks().forEach(x=>x.stop());cam=null}$('r').hidden=true}
 $('scan').onclick=async()=>{
  if(cam)return stop();
- const T=Html5QrcodeSupportedFormats;
- cam=new Html5Qrcode('r',{formatsToSupport:[T.DATA_MATRIX,T.EAN_13,T.EAN_8,T.UPC_A,T.UPC_E,T.CODE_128],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
- try{await cam.start({facingMode:'environment'},{fps:10},async t=>{if(!cam)return;await stop();const o=decode(t);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';if(o.ref)$('ref').value=o.ref;$('info').textContent+=' — Letto: '+t.replace(/\x1d/g,'|')})}
- catch(e){cam=null;say('Fotocamera non disponibile: inserisci il codice a mano.')}};
+ try{
+  const det=new BarcodeDetectionAPI.BarcodeDetector({formats:['data_matrix','ean_13','ean_8','upc_a','upc_e','code_128']});
+  const s=cam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});
+  const v=$('r');v.srcObject=s;v.hidden=false;await v.play();
+  while(cam===s){
+   const [c]=await det.detect(v);
+   if(c&&cam===s){stop();const x=c.rawValue,o=decode(x);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';if(o.ref)$('ref').value=o.ref;$('info').textContent+=' — Letto ('+c.format+'): '+x.replace(/\x1d/g,'|');break}
+   await new Promise(r=>setTimeout(r,150))}
+ }catch(e){stop();say('Scansione non riuscita: '+e.message)}};
 
 $('f').onsubmit=async e=>{
  e.preventDefault();if(!navigator.onLine)return say('SENZA CONNESSIONE: movimento NON salvato.');
