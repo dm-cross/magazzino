@@ -93,7 +93,7 @@ $('scan').onclick=async()=>{
  if(cam)return stop();
  const T=Html5QrcodeSupportedFormats;
  cam=new Html5Qrcode('r',{formatsToSupport:[T.DATA_MATRIX,T.EAN_13,T.EAN_8,T.UPC_A,T.UPC_E,T.CODE_128],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
- try{await cam.start({facingMode:'environment'},{fps:10},async t=>{if(!cam)return;await stop();const o=decode(t);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';if(o.ref)$('ref').value=o.ref})}
+ try{await cam.start({facingMode:'environment'},{fps:10},async t=>{if(!cam)return;await stop();const o=decode(t);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';if(o.ref)$('ref').value=o.ref;$('info').textContent+=' — Letto: '+t.replace(/\x1d/g,'|')})}
  catch(e){cam=null;say('Fotocamera non disponibile: inserisci il codice a mano.')}};
 
 $('f').onsubmit=async e=>{
