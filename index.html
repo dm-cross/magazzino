@@ -77,6 +77,7 @@ $('cod').onchange=fill;$('q').oninput=price;
 $('lotto').onchange=()=>{const x=data.rows.filter(x=>x.cod==$('cod').value&&x.lotto==$('lotto').value).at(-1);if(x)$('scad').value=x.scad};
 
 function decode(t){
+ if(t.startsWith('MAG2|')){const[,nome,des,ditta,ref,scad,cod,lotto]=t.split('|').map(decodeURIComponent);return{cod,nome,des,ditta,ref,scad,lotto}}
  if(t.startsWith('MAG|')){const[,nome,des,ditta,ref,scad]=t.split('|').map(decodeURIComponent);return{cod:ref,nome,des,ditta,ref,scad}}
  t=t.replace(/^\][A-Za-z]\d/,'').replace(/^\x1d/,'');const o={cod:t};
  if(!/^01\d{14}/.test(t))return o;
@@ -98,7 +99,7 @@ $('scan').onclick=async()=>{
   const v=$('r');v.srcObject=s;v.hidden=false;await v.play();
   while(cam===s){
    const [c]=await det.detect(v);
-   if(c&&cam===s){stop();const x=c.rawValue,o=decode(x);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';for(const k of['nome','des','ditta','ref'])if(o[k]&&!$(k).value)$(k).value=o[k];$('info').textContent+=' — Letto ('+c.format+'): '+x.replace(/\x1d/g,'|');break}
+   if(c&&cam===s){stop();const x=c.rawValue,o=decode(x);$('cod').value=o.cod;fill();$('lotto').value=o.lotto||'';$('scad').value=o.scad||'';for(const k of['nome','des','ditta','ref'])if(o[k]&&(k=='ref'||!$(k).value))$(k).value=o[k];$('info').textContent+=' — Letto ('+c.format+'): '+x.replace(/\x1d/g,'|');break}
    await new Promise(r=>setTimeout(r,150))}
  }catch(e){stop();say('Scansione non riuscita: '+e.message)}};
 

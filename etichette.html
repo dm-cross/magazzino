@@ -4,10 +4,12 @@
 <script src="https://cdn.jsdelivr.net/npm/bwip-js@4.5.1/dist/bwip-js-min.js"></script></head><body>
 <h1>Etichette</h1>
 <form id="f">
+<label>Codice prodotto<input id="cod" required maxlength="40"></label>
 <label>Nome prodotto<input id="nome" required maxlength="60"></label>
 <label>Descrizione<input id="des" required maxlength="120"></label>
 <label>Ditta<input id="ditta" required maxlength="60"></label>
-<label>REF (identifica il prodotto)<input id="ref" required maxlength="40"></label>
+<label>REF (come sull’imballaggio della ditta)<input id="ref" required maxlength="40"></label>
+<label>Lotto<input id="lotto" required maxlength="40"></label>
 <label>Data di scadenza<input id="scad" type="date" required></label>
 <button>Crea etichetta</button></form>
 <div id="et" hidden><canvas id="c"></canvas><div id="t"></div></div>
@@ -16,9 +18,9 @@
 const $=i=>document.getElementById(i);
 const pulisci=s=>s.trim().replace(/[%|]|[^\x20-\x7e]/gu,encodeURIComponent);
 $('f').onsubmit=e=>{e.preventDefault();
- const v=['nome','des','ditta','ref','scad'].map(k=>$(k).value.trim());
- try{bwipjs.toCanvas($('c'),{bcid:'datamatrix',text:['MAG',...v.map(pulisci)].join('|'),scale:5,padding:4,backgroundcolor:'FFFFFF'})}catch(x){return alert('Impossibile creare il codice: '+x.message)}
- $('t').textContent=`${v[0]} – ${v[2]} – REF ${v[3]} – Scad. ${v[4].split('-').reverse().join('/')}`;
+ const v=['nome','des','ditta','ref','scad','cod','lotto'].map(k=>$(k).value.trim());
+ try{bwipjs.toCanvas($('c'),{bcid:'datamatrix',text:['MAG2',...v.map(pulisci)].join('|'),scale:5,padding:4,backgroundcolor:'FFFFFF'})}catch(x){return alert('Impossibile creare il codice: '+x.message)}
+ $('t').textContent=`${v[0]} – ${v[2]} – Cod. ${v[5]} – REF ${v[3]} – Lotto ${v[6]} – Scad. ${v[4].split('-').reverse().join('/')}`;
  $('et').hidden=$('p').hidden=false};
 $('f').oninput=()=>$('et').hidden=$('p').hidden=true;
 $('p').onclick=()=>print();
